@@ -15,7 +15,7 @@ export class MonitorsController {
     try {
       const parsed = createMonitorSchema.safeParse(req.body);
       if (!parsed.success) {
-        throw new ValidationError('The monitor configuration is invalid', parsed.error.errors);
+        throw new ValidationError('The monitor configuration is invalid', parsed.error.issues);
       }
 
       const userId = req.user!.id;
@@ -30,7 +30,7 @@ export class MonitorsController {
     try {
       const parsed = listMonitorsQuerySchema.safeParse(req.query);
       if (!parsed.success) {
-        throw new ValidationError('Invalid query parameters', parsed.error.errors);
+        throw new ValidationError('Invalid query parameters', parsed.error.issues);
       }
 
       const userId = req.user!.id;
@@ -45,7 +45,7 @@ export class MonitorsController {
     try {
       const paramParsed = monitorIdParamSchema.safeParse(req.params);
       if (!paramParsed.success) {
-        throw new ValidationError('Invalid monitor ID', paramParsed.error.errors);
+        throw new ValidationError('Invalid monitor ID', paramParsed.error.issues);
       }
 
       const userId = req.user!.id;
@@ -60,12 +60,12 @@ export class MonitorsController {
     try {
       const paramParsed = monitorIdParamSchema.safeParse(req.params);
       if (!paramParsed.success) {
-        throw new ValidationError('Invalid monitor ID', paramParsed.error.errors);
+        throw new ValidationError('Invalid monitor ID', paramParsed.error.issues);
       }
 
       const bodyParsed = updateMonitorSchema.safeParse(req.body);
       if (!bodyParsed.success) {
-        throw new ValidationError('Invalid update payload', bodyParsed.error.errors);
+        throw new ValidationError('Invalid update payload', bodyParsed.error.issues);
       }
 
       const userId = req.user!.id;
@@ -84,7 +84,7 @@ export class MonitorsController {
     try {
       const paramParsed = monitorIdParamSchema.safeParse(req.params);
       if (!paramParsed.success) {
-        throw new ValidationError('Invalid monitor ID', paramParsed.error.errors);
+        throw new ValidationError('Invalid monitor ID', paramParsed.error.issues);
       }
 
       const userId = req.user!.id;
@@ -99,7 +99,7 @@ export class MonitorsController {
     try {
       const paramParsed = monitorIdParamSchema.safeParse(req.params);
       if (!paramParsed.success) {
-        throw new ValidationError('Invalid monitor ID', paramParsed.error.errors);
+        throw new ValidationError('Invalid monitor ID', paramParsed.error.issues);
       }
 
       const userId = req.user!.id;
@@ -114,7 +114,7 @@ export class MonitorsController {
     try {
       const paramParsed = monitorIdParamSchema.safeParse(req.params);
       if (!paramParsed.success) {
-        throw new ValidationError('Invalid monitor ID', paramParsed.error.errors);
+        throw new ValidationError('Invalid monitor ID', paramParsed.error.issues);
       }
 
       const userId = req.user!.id;

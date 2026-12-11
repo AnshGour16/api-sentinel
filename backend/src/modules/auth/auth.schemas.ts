@@ -1,14 +1,14 @@
 import { z } from 'zod';
 
 const emailSchema = z
-  .string({ required_error: 'Email is required' })
+  .string({ error: 'Email is required' })
   .trim()
   .toLowerCase()
   .email('Invalid email address')
   .max(255, 'Email cannot exceed 255 characters');
 
 const passwordSchema = z
-  .string({ required_error: 'Password is required' })
+  .string({ error: 'Password is required' })
   .min(12, 'Password must be at least 12 characters')
   .max(128, 'Password cannot exceed 128 characters')
   .refine((value) => /[A-Za-z]/.test(value) && /\d/.test(value), {

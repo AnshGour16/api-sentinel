@@ -10,7 +10,7 @@ export class AuthController {
     try {
       const parsed = registerSchema.safeParse(req.body);
       if (!parsed.success) {
-        throw new ValidationError('Invalid registration payload', parsed.error.errors);
+        throw new ValidationError('Invalid registration payload', parsed.error.issues);
       }
 
       const result = await this.service.register(parsed.data);
@@ -24,7 +24,7 @@ export class AuthController {
     try {
       const parsed = loginSchema.safeParse(req.body);
       if (!parsed.success) {
-        throw new ValidationError('Invalid login credentials', parsed.error.errors);
+        throw new ValidationError('Invalid login credentials', parsed.error.issues);
       }
 
       const result = await this.service.login(parsed.data);

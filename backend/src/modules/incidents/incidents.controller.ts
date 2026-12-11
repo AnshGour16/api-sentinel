@@ -16,12 +16,12 @@ export class IncidentsController {
     try {
       const paramParsed = monitorIdParamSchema.safeParse(req.params);
       if (!paramParsed.success) {
-        throw new ValidationError('Invalid monitor ID', paramParsed.error.errors);
+        throw new ValidationError('Invalid monitor ID', paramParsed.error.issues);
       }
 
       const queryParsed = listIncidentsQuerySchema.safeParse(req.query);
       if (!queryParsed.success) {
-        throw new ValidationError('Invalid pagination parameters', queryParsed.error.errors);
+        throw new ValidationError('Invalid pagination parameters', queryParsed.error.issues);
       }
 
       const userId = req.user!.id;

@@ -7,7 +7,7 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%2B-blue.svg)](https://www.postgresql.org/)
 [![Redis](https://img.shields.io/badge/Redis-7%2B-red.svg)](https://redis.io/)
 [![BullMQ](https://img.shields.io/badge/BullMQ-6.x-orange.svg)](https://bullmq.io/)
-[![Tests](https://img.shields.io/badge/Tests-133%20passing-brightgreen.svg)](https://vitest.dev/)
+[![Tests](https://img.shields.io/badge/Tests-135%20passing-brightgreen.svg)](https://vitest.dev/)
 
 API Sentinel is a full-stack endpoint monitoring and observability platform. It
 schedules HTTP health probes, stores check history, computes latency
@@ -95,7 +95,7 @@ safe to run as multiple backend replicas.
 | **Real-time** | Socket.IO 4 with JWT handshake authentication |
 | **Security** | Zod, Helmet, CORS allowlist, JWT (HS256), Node `crypto.scrypt`, SSRF/DNS pinning |
 | **Observability** | Pino structured JSON logs, request IDs, health probes, queue metrics |
-| **Testing** | Vitest + Supertest — 133 tests across 14 files |
+| **Testing** | Vitest + Supertest — 135 tests across 14 files |
 
 ---
 
@@ -483,7 +483,7 @@ at each snapshot.
 ## Testing and Builds
 
 ```bash
-npm test        # backend Vitest suite: 133 tests in 14 files
+npm test        # backend Vitest suite: 135 tests in 14 files
 npm run build   # backend tsc + frontend tsc/Vite production build
 ```
 

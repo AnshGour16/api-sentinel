@@ -14,7 +14,7 @@ export class ReplaysController {
     try {
       const parsed = createReplaySchema.safeParse(req.body);
       if (!parsed.success) {
-        throw new ValidationError('Invalid replay request', parsed.error.errors);
+        throw new ValidationError('Invalid replay request', parsed.error.issues);
       }
 
       const replay = await this.service.createReplay(req.user!.id, parsed.data);
@@ -28,7 +28,7 @@ export class ReplaysController {
     try {
       const parsed = replayIdParamSchema.safeParse(req.params);
       if (!parsed.success) {
-        throw new ValidationError('Invalid replay ID', parsed.error.errors);
+        throw new ValidationError('Invalid replay ID', parsed.error.issues);
       }
 
       const replay = await this.service.getReplay(parsed.data.id, req.user!.id);
@@ -42,7 +42,7 @@ export class ReplaysController {
     try {
       const parsed = listReplaysQuerySchema.safeParse(req.query);
       if (!parsed.success) {
-        throw new ValidationError('Invalid query parameters', parsed.error.errors);
+        throw new ValidationError('Invalid query parameters', parsed.error.issues);
       }
 
       const result = await this.service.listReplays(

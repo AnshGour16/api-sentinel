@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const createReplaySchema = z.object({
   monitorId: z.string().uuid('monitorId must be a valid UUID'),
   targetEnvironment: z
-    .string({ required_error: 'targetEnvironment is required' })
+    .string({ error: 'targetEnvironment is required' })
     .trim()
     .min(1, 'targetEnvironment is required')
     .max(50, 'targetEnvironment cannot exceed 50 characters')
@@ -12,12 +12,10 @@ export const createReplaySchema = z.object({
       'targetEnvironment may only contain letters, numbers, dots, dashes, and underscores'
     ),
   method: z.enum(['GET', 'HEAD'], {
-    errorMap: () => ({ message: 'Replay is restricted to GET and HEAD methods' }),
+    error: 'Replay is restricted to GET and HEAD methods',
   }).optional(),
   confirmEnvironment: z.literal(true, {
-    errorMap: () => ({
-      message: 'Explicit confirmEnvironment: true is required before a replay can be queued',
-    }),
+    error: 'Explicit confirmEnvironment: true is required before a replay can be queued',
   }),
 });
 

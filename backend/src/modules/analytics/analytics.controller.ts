@@ -26,12 +26,12 @@ export class AnalyticsController {
     try {
       const paramParsed = monitorIdParamSchema.safeParse(req.params);
       if (!paramParsed.success) {
-        throw new ValidationError('Invalid monitor ID', paramParsed.error.errors);
+        throw new ValidationError('Invalid monitor ID', paramParsed.error.issues);
       }
 
       const queryParsed = getAnalyticsQuerySchema.safeParse(req.query);
       if (!queryParsed.success) {
-        throw new ValidationError('Invalid window parameter', queryParsed.error.errors);
+        throw new ValidationError('Invalid window parameter', queryParsed.error.issues);
       }
 
       const userId = req.user!.id;
@@ -51,12 +51,12 @@ export class AnalyticsController {
     try {
       const paramParsed = monitorIdParamSchema.safeParse(req.params);
       if (!paramParsed.success) {
-        throw new ValidationError('Invalid monitor ID', paramParsed.error.errors);
+        throw new ValidationError('Invalid monitor ID', paramParsed.error.issues);
       }
 
       const queryParsed = getChecksQuerySchema.safeParse(req.query);
       if (!queryParsed.success) {
-        throw new ValidationError('Invalid query parameters', queryParsed.error.errors);
+        throw new ValidationError('Invalid query parameters', queryParsed.error.issues);
       }
 
       const userId = req.user!.id;
