@@ -50,6 +50,22 @@ describe('Environment Configuration Validation', () => {
     }).toThrow('Environment validation failed');
   });
 
+  it('should reject a DATABASE_URL with an unencoded reserved password character', () => {
+    expect(() => {
+      validateEnv({
+        DATABASE_URL: 'postgresql://postgres:abc/def@db:5432/api_sentinel',
+      });
+    }).toThrow(/DATABASE_URL must be a valid URL/);
+  });
+
+  it('should accept a DATABASE_URL with a percent-encoded password', () => {
+    const config = validateEnv({
+      DATABASE_URL: 'postgresql://postgres:abc%2Fdef%2Bghi%3D@db:5432/api_sentinel',
+    });
+
+    expect(config.DATABASE_URL).toContain('abc%2Fdef');
+  });
+
   it('should reject invalid REDIS_URL protocols', () => {
     expect(() => {
       validateEnv({

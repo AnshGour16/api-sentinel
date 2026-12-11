@@ -1,7 +1,8 @@
 # Production-oriented compose profile.
 #
 # Required environment:
-#   POSTGRES_PASSWORD  - strong database password
+#   POSTGRES_PASSWORD  - strong database password; it is embedded in DATABASE_URL, so
+#                        use URL-safe characters (openssl rand -hex 32) or percent-encode it
 #   JWT_SECRET         - random 32+ character secret (openssl rand -base64 48)
 #
 # Optional:

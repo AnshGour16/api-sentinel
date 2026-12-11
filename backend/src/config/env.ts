@@ -19,6 +19,14 @@ export const envSchema = z
       .string()
       .min(1, 'DATABASE_URL is required')
       .regex(/^(postgres|postgresql):\/\/.+/, 'DATABASE_URL must start with postgres:// or postgresql://')
+      .refine((value) => {
+        try {
+          const url = new URL(value);
+          return url.hostname.length > 0 && url.pathname.length > 1;
+        } catch {
+          return false;
+        }
+      }, 'DATABASE_URL must be a valid URL; URL-encode reserved characters in the password (or use a hex password)')
       .default('postgresql://postgres:postgrespassword@localhost:5432/api_sentinel'),
     REDIS_URL: z
       .string()

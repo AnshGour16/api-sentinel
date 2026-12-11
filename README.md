@@ -513,13 +513,18 @@ The production stack builds two images:
 service, the backend, and the frontend.
 
 ```bash
-export POSTGRES_PASSWORD="$(openssl rand -base64 32)"
+export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
 export JWT_SECRET="$(openssl rand -base64 48)"
 export PUBLIC_ORIGIN="https://sentinel.example.com"
 export APP_PORT=8080
 
 docker compose -f docker-compose.prod.yml up -d --build
 ```
+
+The database password is embedded in `DATABASE_URL`, so use URL-safe characters
+as shown above (or percent-encode reserved characters such as `/`, `+`, `=`, and
+`@`). A base64 password containing `/` will corrupt the URL and make the
+migration service fail.
 
 The sequence is:
 
