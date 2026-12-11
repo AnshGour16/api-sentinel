@@ -106,6 +106,68 @@ describe('Incidents Module & Lifecycle State Machine', () => {
       expect(resolveSpy).toHaveBeenCalledWith(openIncident.id, expect.any(Date), undefined);
     });
 
+    it('does not open an incident before the configured failure threshold is reached', async () => {
+      vi.spyOn(incidentsRepository, 'findActiveByMonitorId').mockResolvedValue(null);
+      const createSpy = vi.spyOn(incidentsRepository, 'createIncident');
+
+      const result = await incidentsService.processCheckOutcome(monitorId, 'http_error', new Date(), {
+        failureThreshold: 3,
+        consecutiveFailures: 2,
+      });
+
+      expect(result.transitionType).toBe('none');
+      expect(result.incident).toBeNull();
+      expect(createSpy).not.toHaveBeenCalled();
+    });
+
+    it('opens an incident when the configured failure threshold is reached', async () => {
+      vi.spyOn(incidentsRepository, 'findActiveByMonitorId').mockResolvedValue(null);
+      const createSpy = vi
+        .spyOn(incidentsRepository, 'createIncident')
+        .mockResolvedValue(openIncident);
+
+      const result = await incidentsService.processCheckOutcome(monitorId, 'http_error', new Date(), {
+        failureThreshold: 3,
+        consecutiveFailures: 3,
+      });
+
+      expect(result.transitionType).toBe('opened');
+      expect(createSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for the configured recovery threshold before resolving an incident', async () => {
+      vi.spyOn(incidentsRepository, 'findActiveByMonitorId').mockResolvedValue(openIncident);
+      const resolveSpy = vi.spyOn(incidentsRepository, 'resolveIncident');
+
+      const result = await incidentsService.processCheckOutcome(monitorId, 'success', new Date(), {
+        recoveryThreshold: 3,
+        consecutiveSuccesses: 2,
+      });
+
+      expect(result.transitionType).toBe('none');
+      expect(resolveSpy).not.toHaveBeenCalled();
+    });
+
+    it('resolves an incident once the configured recovery threshold is reached', async () => {
+      vi.spyOn(incidentsRepository, 'findActiveByMonitorId').mockResolvedValue(openIncident);
+      const resolvedIncident: IncidentRecord = {
+        ...openIncident,
+        status: 'resolved',
+        resolved_at: new Date(),
+      };
+      const resolveSpy = vi
+        .spyOn(incidentsRepository, 'resolveIncident')
+        .mockResolvedValue(resolvedIncident);
+
+      const result = await incidentsService.processCheckOutcome(monitorId, 'success', new Date(), {
+        recoveryThreshold: 3,
+        consecutiveSuccesses: 3,
+      });
+
+      expect(result.transitionType).toBe('resolved');
+      expect(resolveSpy).toHaveBeenCalledTimes(1);
+    });
+
     it('returns transition: none when check succeeds and monitor is already healthy', async () => {
       // No active incident
       vi.spyOn(incidentsRepository, 'findActiveByMonitorId').mockResolvedValue(null);

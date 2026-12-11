@@ -1,0 +1,14 @@
+node_modules
+dist
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+npm-debug.log*
+coverage
+frontend/dist
+backend/dist
+scripts/__pycache__
+*.tsbuildinfo
+.DS_Store

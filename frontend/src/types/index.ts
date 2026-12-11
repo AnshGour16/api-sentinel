@@ -9,6 +9,21 @@ export type CheckOutcome =
 
 export type IncidentStatus = 'open' | 'resolved';
 
+export type ReplayStatus = 'queued' | 'running' | 'completed' | 'failed' | 'rejected';
+
+export type ReplayOutcome =
+  | 'success'
+  | 'http_error'
+  | 'timeout'
+  | 'network_error'
+  | 'invalid_response';
+
+export interface Pagination {
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 export interface User {
   id: string;
   email: string;
@@ -26,6 +41,11 @@ export interface Monitor {
   expectedStatusMin: number;
   expectedStatusMax: number;
   isActive: boolean;
+  failureThreshold: number;
+  recoveryThreshold: number;
+  consecutiveFailures: number;
+  consecutiveSuccesses: number;
+  lastCheckedAt: string | null;
   createdAt: string;
   updatedAt: string;
   // Computed client-side from real-time events or initial checks
@@ -55,6 +75,25 @@ export interface Incident {
   lastFailureAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface Replay {
+  id: string;
+  userId: string;
+  monitorId: string | null;
+  targetEnvironment: string;
+  method: string;
+  status: ReplayStatus;
+  statusCode: number | null;
+  latencyMs: number | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  outcome: ReplayOutcome | null;
+  targetUrlRedacted: string | null;
+  confirmedEnvironment: boolean;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
 }
 
 export interface LatencyChartPoint {
@@ -90,4 +129,13 @@ export interface CreateMonitorPayload {
   timeoutMs: number;
   expectedStatusMin: number;
   expectedStatusMax: number;
+  failureThreshold?: number;
+  recoveryThreshold?: number;
+}
+
+export interface CreateReplayPayload {
+  monitorId: string;
+  targetEnvironment: string;
+  method: HttpMethod;
+  confirmEnvironment: true;
 }

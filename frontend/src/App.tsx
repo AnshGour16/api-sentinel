@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Play,
   Plus,
   RefreshCw,
   Search,
   Server,
   Shield,
+  X,
   Zap,
 } from 'lucide-react';
 import { api, getStoredToken, removeStoredToken } from './services/api';
@@ -17,18 +19,26 @@ import {
   CreateMonitorPayload,
   Incident,
   Monitor,
+  Replay,
   User,
 } from './types';
 import { Navbar } from './components/Navbar';
 import { MetricsOverview } from './components/MetricsOverview';
 import { MonitorCard } from './components/MonitorCard';
-import { LatencyChart } from './components/LatencyChart';
 import { LiveCheckFeed } from './components/LiveCheckFeed';
 import { IncidentTimeline } from './components/IncidentTimeline';
+import { ReplayPanel } from './components/ReplayPanel';
+import { ReplayModal } from './components/ReplayModal';
 import { CreateMonitorModal } from './components/CreateMonitorModal';
 import { EditMonitorModal } from './components/EditMonitorModal';
 import { LoginModal } from './components/LoginModal';
 import { StatusBadge } from './components/StatusBadge';
+
+// Lazy-loaded: Recharts is the largest dependency and is only needed once a
+// monitor is selected.
+const LatencyChart = React.lazy(() =>
+  import('./components/LatencyChart').then((module) => ({ default: module.LatencyChart }))
+);
 
 export const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
@@ -41,6 +51,7 @@ export const App: React.FC = () => {
   const [isLoadingMonitors, setIsLoadingMonitors] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'healthy' | 'unhealthy' | 'paused'>('all');
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
 
   // Selected monitor details
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
@@ -51,10 +62,15 @@ export const App: React.FC = () => {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [isLoadingIncidents, setIsLoadingIncidents] = useState(false);
 
+  // Authorized replay audit history
+  const [replays, setReplays] = useState<Replay[]>([]);
+  const [isLoadingReplays, setIsLoadingReplays] = useState(false);
+
   // Modals
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isReplayModalOpen, setIsReplayModalOpen] = useState(false);
   const [editingMonitor, setEditingMonitor] = useState<Monitor | null>(null);
-  const [activeTab, setActiveTab] = useState<'checks' | 'incidents'>('checks');
+  const [activeTab, setActiveTab] = useState<'checks' | 'incidents' | 'replays'>('checks');
 
   // 1. Initial auth check
   useEffect(() => {
@@ -79,24 +95,44 @@ export const App: React.FC = () => {
     try {
       const res = await api.monitors.list();
       setMonitors(res.monitors);
+      setDashboardError(null);
       if (res.monitors.length > 0) {
         setSelectedMonitorId((current) => current || res.monitors[0].id);
       }
     } catch (err) {
-      console.error('Failed to load monitors:', err);
+      setDashboardError(
+        err instanceof Error ? err.message : 'Failed to load monitors from the API.'
+      );
     } finally {
       setIsLoadingMonitors(false);
+    }
+  }, [user]);
+
+  const loadReplays = useCallback(async () => {
+    if (!user) return;
+    setIsLoadingReplays(true);
+    try {
+      const res = await api.replays.list(100);
+      setReplays(res.replays);
+    } catch (err) {
+      setDashboardError(
+        err instanceof Error ? err.message : 'Failed to load replay history.'
+      );
+    } finally {
+      setIsLoadingReplays(false);
     }
   }, [user]);
 
   useEffect(() => {
     if (user) {
       loadMonitors();
+      loadReplays();
     } else {
       setMonitors([]);
       setSelectedMonitorId(null);
+      setReplays([]);
     }
-  }, [user, loadMonitors]);
+  }, [user, loadMonitors, loadReplays]);
 
   // Selected monitor object
   const selectedMonitor = useMemo(
@@ -112,15 +148,53 @@ export const App: React.FC = () => {
       setIsLoadingIncidents(true);
 
       try {
-        const [analyticsRes, checksRes, incidentsRes] = await Promise.all([
-          api.monitors.getAnalytics(monitorId, window).catch(() => null),
-          api.monitors.getChecks(monitorId, 30).catch(() => ({ checks: [] })),
-          api.monitors.getIncidents(monitorId, 20).catch(() => ({ incidents: [] })),
+        const [analyticsResult, checksResult, incidentsResult] = await Promise.all([
+          api.monitors
+            .getAnalytics(monitorId, window)
+            .then((value) => ({ ok: true as const, value }))
+            .catch((error: unknown) => ({ ok: false as const, error })),
+          api.monitors
+            .getChecks(monitorId, 30)
+            .then((value) => ({ ok: true as const, value }))
+            .catch((error: unknown) => ({ ok: false as const, error })),
+          api.monitors
+            .getIncidents(monitorId, 20)
+            .then((value) => ({ ok: true as const, value }))
+            .catch((error: unknown) => ({ ok: false as const, error })),
         ]);
 
-        if (analyticsRes) setAnalytics(analyticsRes);
-        if (checksRes) setChecks(checksRes.checks);
-        if (incidentsRes) setIncidents(incidentsRes.incidents);
+        if (analyticsResult.ok) {
+          setAnalytics(analyticsResult.value);
+        } else {
+          setAnalytics(null);
+          setDashboardError(
+            analyticsResult.error instanceof Error
+              ? analyticsResult.error.message
+              : 'Failed to load analytics.'
+          );
+        }
+
+        if (checksResult.ok) {
+          setChecks(checksResult.value.checks);
+        } else {
+          setChecks([]);
+          setDashboardError(
+            checksResult.error instanceof Error
+              ? checksResult.error.message
+              : 'Failed to load check history.'
+          );
+        }
+
+        if (incidentsResult.ok) {
+          setIncidents(incidentsResult.value.incidents);
+        } else {
+          setIncidents([]);
+          setDashboardError(
+            incidentsResult.error instanceof Error
+              ? incidentsResult.error.message
+              : 'Failed to load incidents.'
+          );
+        }
       } finally {
         setIsLoadingAnalytics(false);
         setIsLoadingChecks(false);
@@ -258,6 +332,36 @@ export const App: React.FC = () => {
       }
     };
 
+    const onReplayCompleted = (data: {
+      replayId: string;
+      monitorId: string | null;
+      status: Replay['status'];
+      statusCode: number | null;
+      latencyMs: number | null;
+      outcome: Replay['outcome'];
+      completedAt: string | null;
+    }) => {
+      setReplays((prev) =>
+        prev.map((replay) =>
+          replay.id === data.replayId
+            ? {
+                ...replay,
+                status: data.status,
+                statusCode: data.statusCode,
+                latencyMs: data.latencyMs,
+                outcome: data.outcome,
+                completedAt: data.completedAt,
+                updatedAt: data.completedAt || replay.updatedAt,
+              }
+            : replay
+        )
+      );
+
+      // Reconcile with the authoritative audit record (covers replays created
+      // from another tab or session).
+      void loadReplays();
+    };
+
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.on('check:completed', onCheckCompleted);
@@ -265,6 +369,7 @@ export const App: React.FC = () => {
     socket.on('incident:opened', onIncidentEvent);
     socket.on('incident:updated', onIncidentEvent);
     socket.on('incident:resolved', onIncidentEvent);
+    socket.on('replay:completed', onReplayCompleted);
 
     return () => {
       socket.off('connect', onConnect);
@@ -274,8 +379,9 @@ export const App: React.FC = () => {
       socket.off('incident:opened', onIncidentEvent);
       socket.off('incident:updated', onIncidentEvent);
       socket.off('incident:resolved', onIncidentEvent);
+      socket.off('replay:completed', onReplayCompleted);
     };
-  }, [user, selectedMonitorId]);
+  }, [user, selectedMonitorId, loadReplays]);
 
   // Actions
   const handleLogout = () => {
@@ -284,6 +390,9 @@ export const App: React.FC = () => {
     setUser(null);
     setMonitors([]);
     setSelectedMonitorId(null);
+    setReplays([]);
+    setActiveTab('checks');
+    setDashboardError(null);
   };
 
   const handlePause = async (m: Monitor) => {
@@ -293,7 +402,7 @@ export const App: React.FC = () => {
         prev.map((item) => (item.id === m.id ? { ...item, isActive: false, status: 'paused' } : item))
       );
     } catch (err) {
-      console.error('Failed to pause monitor:', err);
+      setDashboardError(err instanceof Error ? err.message : 'Failed to pause monitor.');
     }
   };
 
@@ -304,7 +413,7 @@ export const App: React.FC = () => {
         prev.map((item) => (item.id === m.id ? { ...item, isActive: true, status: 'healthy' } : item))
       );
     } catch (err) {
-      console.error('Failed to resume monitor:', err);
+      setDashboardError(err instanceof Error ? err.message : 'Failed to resume monitor.');
     }
   };
 
@@ -319,8 +428,13 @@ export const App: React.FC = () => {
         setSelectedMonitorId(null);
       }
     } catch (err) {
-      console.error('Failed to delete monitor:', err);
+      setDashboardError(err instanceof Error ? err.message : 'Failed to delete monitor.');
     }
+  };
+
+  const handleReplayCreated = (replay: Replay) => {
+    setReplays((prev) => [replay, ...prev.filter((item) => item.id !== replay.id)]);
+    setActiveTab('replays');
   };
 
   const handleCreateMonitor = async (payload: CreateMonitorPayload) => {
@@ -352,6 +466,11 @@ export const App: React.FC = () => {
     });
   }, [monitors, searchQuery, statusFilter]);
 
+  const monitorReplays = useMemo(
+    () => replays.filter((replay) => replay.monitorId === selectedMonitorId),
+    [replays, selectedMonitorId]
+  );
+
   return (
     <div className="app-container">
       <Navbar
@@ -370,6 +489,38 @@ export const App: React.FC = () => {
       />
 
       <main className="main-content">
+        {user && dashboardError && (
+          <div
+            role="alert"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '1rem',
+              padding: '0.75rem 1rem',
+              marginBottom: '1rem',
+              borderRadius: '8px',
+              border: '1px solid rgba(239, 68, 68, 0.35)',
+              background: 'rgba(239, 68, 68, 0.08)',
+              color: 'var(--accent-rose)',
+              fontSize: '0.85rem',
+            }}
+          >
+            <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <AlertTriangle size={16} />
+              {dashboardError}
+            </span>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setDashboardError(null)}
+              style={{ padding: '0.25rem 0.45rem' }}
+              aria-label="Dismiss error"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
         {!user ? (
           /* Unauthenticated Landing / Hero */
           <div
@@ -668,6 +819,15 @@ export const App: React.FC = () => {
                       </button>
                       <button
                         className="btn btn-secondary"
+                        onClick={() => setIsReplayModalOpen(true)}
+                        title="Send a confirmed, audited replay of this request"
+                        style={{ fontSize: '0.85rem', color: 'var(--accent-amber)' }}
+                      >
+                        <Play size={15} />
+                        Replay
+                      </button>
+                      <button
+                        className="btn btn-secondary"
                         onClick={() => handleDeleteMonitor(selectedMonitor.id)}
                         style={{
                           fontSize: '0.85rem',
@@ -680,15 +840,32 @@ export const App: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Latency Percentile Chart */}
-                  <LatencyChart
-                    points={analytics?.recentPoints || []}
-                    timeWindow={analyticsWindow}
-                    onWindowChange={(w) => setAnalyticsWindow(w as '1h' | '24h' | '7d' | '30d')}
-                    isLoading={isLoadingAnalytics}
-                  />
+                  {/* Latency Percentile Chart (lazy-loaded Recharts bundle) */}
+                  <React.Suspense
+                    fallback={
+                      <div
+                        className="glass-panel"
+                        style={{
+                          padding: '3rem',
+                          marginBottom: '24px',
+                          textAlign: 'center',
+                          color: 'var(--text-muted)',
+                          fontSize: '0.9rem',
+                        }}
+                      >
+                        Loading latency chart...
+                      </div>
+                    }
+                  >
+                    <LatencyChart
+                      points={analytics?.recentPoints || []}
+                      timeWindow={analyticsWindow}
+                      onWindowChange={(w) => setAnalyticsWindow(w as '1h' | '24h' | '7d' | '30d')}
+                      isLoading={isLoadingAnalytics}
+                    />
+                  </React.Suspense>
 
-                  {/* Telemetry Tabs: Check History vs Incidents */}
+                  {/* Telemetry Tabs: Check History, Incidents, Replay Audit */}
                   <div className="glass-panel" style={{ padding: '1.25rem' }}>
                     <div
                       style={{
@@ -739,6 +916,25 @@ export const App: React.FC = () => {
                           <AlertTriangle size={15} />
                           Incidents ({incidents.length})
                         </button>
+                        <button
+                          onClick={() => setActiveTab('replays')}
+                          className="btn"
+                          style={{
+                            padding: '0.4rem 0.8rem',
+                            fontSize: '0.85rem',
+                            backgroundColor:
+                              activeTab === 'replays' ? 'rgba(245, 158, 11, 0.15)' : 'transparent',
+                            color:
+                              activeTab === 'replays' ? 'var(--accent-amber)' : 'var(--text-muted)',
+                            border:
+                              activeTab === 'replays'
+                                ? '1px solid rgba(245, 158, 11, 0.3)'
+                                : '1px solid transparent',
+                          }}
+                        >
+                          <Play size={15} />
+                          Replays ({monitorReplays.length})
+                        </button>
                       </div>
 
                       <button
@@ -754,8 +950,14 @@ export const App: React.FC = () => {
 
                     {activeTab === 'checks' ? (
                       <LiveCheckFeed checks={checks} isLoading={isLoadingChecks} />
-                    ) : (
+                    ) : activeTab === 'incidents' ? (
                       <IncidentTimeline incidents={incidents} isLoading={isLoadingIncidents} />
+                    ) : (
+                      <ReplayPanel
+                        replays={monitorReplays}
+                        isLoading={isLoadingReplays}
+                        onRefresh={loadReplays}
+                      />
                     )}
                   </div>
                 </div>
@@ -801,6 +1003,13 @@ export const App: React.FC = () => {
         monitor={editingMonitor}
         onClose={() => setEditingMonitor(null)}
         onSubmit={handleUpdateMonitor}
+      />
+
+      <ReplayModal
+        isOpen={isReplayModalOpen}
+        monitor={selectedMonitor ?? null}
+        onClose={() => setIsReplayModalOpen(false)}
+        onSubmitted={handleReplayCreated}
       />
     </div>
   );

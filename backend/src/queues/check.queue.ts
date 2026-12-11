@@ -24,7 +24,15 @@ export function getCheckQueue(): Queue<MonitorCheckJob> {
     checkQueueInstance = new Queue<MonitorCheckJob>(CHECK_QUEUE_NAME, {
       connection: createQueueConnection(),
       defaultJobOptions: {
-        attempts: 1, // Monitor check errors are recorded as outcomes in PostgreSQL rather than retrying indefinitely in queue
+        // Ordinary HTTP failures are recorded as check outcomes and are not
+        // retried. Unexpected infrastructure failures (for example a failed
+        // persistence write) use bounded exponential backoff with jitter.
+        attempts: env.CHECK_MAX_RETRIES + 1,
+        backoff: {
+          type: 'exponential',
+          delay: 1000,
+          jitter: 0.3,
+        },
         removeOnComplete: {
           count: 1000,
           age: 3600, // 1 hour

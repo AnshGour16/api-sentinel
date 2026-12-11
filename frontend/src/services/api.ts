@@ -2,14 +2,17 @@ import {
   AnalyticsSummary,
   CheckRecord,
   CreateMonitorPayload,
+  CreateReplayPayload,
   Incident,
   Monitor,
+  Pagination,
+  Replay,
   User,
 } from '../types';
 
 const API_BASE = '/api/v1';
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(
     public readonly statusCode: number,
     public readonly code: string,
@@ -59,7 +62,16 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     } catch {
       // JSON parsing fallback
     }
+
+    if (response.status === 401 && token) {
+      removeStoredToken();
+    }
+
     throw new ApiError(response.status, errorData.code, errorData.message);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
   }
 
   return response.json() as Promise<T>;
@@ -67,10 +79,22 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
 export const api = {
   auth: {
-    login: async (email: string, name?: string): Promise<{ token: string; user: User }> => {
+    login: async (email: string, password: string): Promise<{ token: string; user: User }> => {
       const res = await request<{ token: string; user: User }>('/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, name }),
+        body: JSON.stringify({ email, password }),
+      });
+      setStoredToken(res.token);
+      return res;
+    },
+    register: async (
+      email: string,
+      password: string,
+      name?: string
+    ): Promise<{ token: string; user: User }> => {
+      const res = await request<{ token: string; user: User }>('/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({ email, password, name }),
       });
       setStoredToken(res.token);
       return res;
@@ -80,9 +104,9 @@ export const api = {
     },
   },
   monitors: {
-    list: async (isActive?: boolean): Promise<{ monitors: Monitor[]; pagination: any }> => {
+    list: async (isActive?: boolean): Promise<{ monitors: Monitor[]; pagination: Pagination }> => {
       const query = isActive !== undefined ? `?isActive=${isActive}` : '';
-      return request<{ monitors: Monitor[]; pagination: any }>(`/monitors${query}`);
+      return request<{ monitors: Monitor[]; pagination: Pagination }>(`/monitors${query}`);
     },
     get: async (id: string): Promise<{ monitor: Monitor }> => {
       return request<{ monitor: Monitor }>(`/monitors/${id}`);
@@ -119,10 +143,10 @@ export const api = {
       limit = 25,
       offset = 0,
       outcome?: string
-    ): Promise<{ checks: CheckRecord[]; pagination: any }> => {
+    ): Promise<{ checks: CheckRecord[]; pagination: Pagination }> => {
       let q = `?limit=${limit}&offset=${offset}`;
       if (outcome) q += `&outcome=${outcome}`;
-      return request<{ checks: CheckRecord[]; pagination: any }>(`/monitors/${id}/checks${q}`);
+      return request<{ checks: CheckRecord[]; pagination: Pagination }>(`/monitors/${id}/checks${q}`);
     },
     getAnalytics: async (id: string, window = '24h'): Promise<AnalyticsSummary> => {
       return request<AnalyticsSummary>(`/monitors/${id}/analytics?window=${window}`);
@@ -131,4 +155,33 @@ export const api = {
       return request<{ incidents: Incident[]; total: number }>(`/monitors/${id}/incidents?limit=${limit}`);
     },
   },
+  replays: {
+    list: async (limit = 50, offset = 0): Promise<{ replays: Replay[]; pagination: Pagination }> => {
+      return request<{ replays: Replay[]; pagination: Pagination }>(
+        `/replays?limit=${limit}&offset=${offset}`
+      );
+    },
+    get: async (id: string): Promise<{ replay: Replay }> => {
+      return request<{ replay: Replay }>(`/replays/${id}`);
+    },
+    create: async (data: CreateReplayPayload): Promise<{ replay: Replay }> => {
+      return request<{ replay: Replay }>('/replays', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      });
+    },
+  },
+  system: {
+    metrics: async (): Promise<{
+      uptimeSeconds: number;
+      memory: { rss: number; heapTotal: number; heapUsed: number };
+      database: { total: number; idle: number; waiting: number };
+      queues: Record<string, unknown>;
+      timestamp: string;
+    }> => {
+      return request('/system/metrics');
+    },
+  },
 };
+
+export { API_BASE };

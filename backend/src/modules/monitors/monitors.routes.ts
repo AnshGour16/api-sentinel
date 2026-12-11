@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authMiddleware } from '../../middleware/auth';
+import { rateLimit } from '../../middleware/rate-limit';
 import { monitorsController } from './monitors.controller';
 
 import { incidentsController } from '../incidents/incidents.controller';
@@ -9,6 +10,16 @@ export const monitorsRouter = Router();
 
 // Enforce authentication on all monitor routes
 monitorsRouter.use(authMiddleware);
+
+// Per-user limit protects persistence and outbound-monitor management.
+monitorsRouter.use(
+  rateLimit({
+    windowMs: 60 * 1000,
+    max: 120,
+    keyPrefix: 'rl:monitors:',
+    message: 'Monitor API rate limit exceeded. Please retry shortly.',
+  })
+);
 
 // Base path: /api/v1/monitors
 monitorsRouter.post('/', monitorsController.create);

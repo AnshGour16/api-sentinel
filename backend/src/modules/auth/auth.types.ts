@@ -5,6 +5,10 @@ export interface User {
   created_at: Date;
 }
 
+export interface UserWithPassword extends User {
+  password_hash: string | null;
+}
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -16,10 +20,18 @@ export interface TokenPayload {
   email: string;
   iat?: number;
   exp?: number;
+  iss?: string;
+  aud?: string | string[];
 }
 
 export interface LoginInput {
   email: string;
+  password: string;
+}
+
+export interface RegisterInput {
+  email: string;
+  password: string;
   name?: string;
 }
 

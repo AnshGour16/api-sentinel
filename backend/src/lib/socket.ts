@@ -31,6 +31,16 @@ export interface IncidentPayload {
   resolvedAt: string | null;
 }
 
+export interface ReplayCompletedPayload {
+  replayId: string;
+  monitorId: string | null;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'rejected';
+  statusCode: number | null;
+  latencyMs: number | null;
+  outcome: 'success' | 'http_error' | 'timeout' | 'network_error' | 'invalid_response' | null;
+  completedAt: string | null;
+}
+
 let ioInstance: SocketIOServer | null = null;
 
 export function initSocketServer(httpServer: http.Server): SocketIOServer {
@@ -126,6 +136,13 @@ export function emitIncidentUpdated(userId: string, payload: IncidentPayload): v
 
 export function emitIncidentResolved(userId: string, payload: IncidentPayload): void {
   emitToUser(userId, 'incident:resolved', payload);
+}
+
+export function emitReplayCompleted(
+  userId: string,
+  payload: ReplayCompletedPayload
+): void {
+  emitToUser(userId, 'replay:completed', payload);
 }
 
 export async function closeSocketServer(): Promise<void> {

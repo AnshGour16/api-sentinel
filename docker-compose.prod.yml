@@ -1,0 +1,112 @@
+# Production-oriented compose profile.
+#
+# Required environment:
+#   POSTGRES_PASSWORD  - strong database password
+#   JWT_SECRET         - random 32+ character secret (openssl rand -base64 48)
+#
+# Optional:
+#   APP_PORT           - public port for the dashboard (default 8080)
+#   PUBLIC_ORIGIN      - exact public origin, e.g. https://sentinel.example.com
+#
+# Usage:
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# The migrate service applies pending SQL migrations before the backend starts.
+
+name: api-sentinel
+
+x-backend-image: &backend-image
+  image: api-sentinel-backend:local
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+
+x-backend-environment: &backend-environment
+  NODE_ENV: production
+  PORT: 4000
+  DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/api_sentinel
+  REDIS_URL: redis://redis:6379
+  FRONTEND_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8080}
+  TRUST_PROXY: "true"
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET to a random 32+ character value}
+  JWT_EXPIRES_IN: 24h
+  JWT_ISSUER: api-sentinel
+  JWT_AUDIENCE: api-sentinel-dashboard
+  CHECK_WORKER_CONCURRENCY: 5
+  CHECK_MAX_RETRIES: 2
+  REPLAY_HOURLY_QUOTA: 20
+  REPLAY_WORKER_CONCURRENCY: 2
+  CHECK_RETENTION_DAYS: 30
+  INCIDENT_RETENTION_DAYS: 180
+  LOG_LEVEL: info
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: api_sentinel
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d api_sentinel"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    <<: *backend-image
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: *backend-environment
+    command: ["node", "backend/dist/migrations/runner.js"]
+
+  backend:
+    <<: *backend-image
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment: *backend-environment
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/health/live >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-8080}:80"
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local

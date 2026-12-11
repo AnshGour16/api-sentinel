@@ -22,6 +22,8 @@ export const EditMonitorModal: React.FC<EditMonitorModalProps> = ({
   const [timeoutMs, setTimeoutMs] = useState(5000);
   const [expectedStatusMin, setExpectedStatusMin] = useState(200);
   const [expectedStatusMax, setExpectedStatusMax] = useState(299);
+  const [failureThreshold, setFailureThreshold] = useState(2);
+  const [recoveryThreshold, setRecoveryThreshold] = useState(2);
 
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -35,6 +37,8 @@ export const EditMonitorModal: React.FC<EditMonitorModalProps> = ({
       setTimeoutMs(monitor.timeoutMs);
       setExpectedStatusMin(monitor.expectedStatusMin);
       setExpectedStatusMax(monitor.expectedStatusMax);
+      setFailureThreshold(monitor.failureThreshold ?? 2);
+      setRecoveryThreshold(monitor.recoveryThreshold ?? 2);
       setError(null);
     }
   }, [monitor]);
@@ -57,6 +61,14 @@ export const EditMonitorModal: React.FC<EditMonitorModalProps> = ({
       setError('Expected minimum status code cannot exceed maximum status code');
       return;
     }
+    if (failureThreshold < 1 || failureThreshold > 10) {
+      setError('Failure threshold must be between 1 and 10 consecutive failed checks');
+      return;
+    }
+    if (recoveryThreshold < 1 || recoveryThreshold > 10) {
+      setError('Recovery threshold must be between 1 and 10 consecutive successful checks');
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -68,6 +80,8 @@ export const EditMonitorModal: React.FC<EditMonitorModalProps> = ({
         timeoutMs,
         expectedStatusMin,
         expectedStatusMax,
+        failureThreshold,
+        recoveryThreshold,
       });
       onClose();
     } catch (err: unknown) {
@@ -197,6 +211,34 @@ export const EditMonitorModal: React.FC<EditMonitorModalProps> = ({
                   required
                 />
               </div>
+            </div>
+          </div>
+
+          <div className="form-row">
+            <div className="form-group">
+              <label className="form-label">Failures Before Incident</label>
+              <input
+                type="number"
+                className="form-input"
+                min={1}
+                max={10}
+                value={failureThreshold}
+                onChange={(e) => setFailureThreshold(Number(e.target.value))}
+                required
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Successes Before Recovery</label>
+              <input
+                type="number"
+                className="form-input"
+                min={1}
+                max={10}
+                value={recoveryThreshold}
+                onChange={(e) => setRecoveryThreshold(Number(e.target.value))}
+                required
+              />
             </div>
           </div>
 

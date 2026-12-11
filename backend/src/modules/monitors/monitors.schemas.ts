@@ -63,6 +63,20 @@ export const createMonitorSchema = z
       .min(100, 'Status code must be between 100 and 599')
       .max(599, 'Status code must be between 100 and 599')
       .default(299),
+    failureThreshold: z
+      .coerce
+      .number({ invalid_type_error: 'failureThreshold must be a number' })
+      .int()
+      .min(1, 'failureThreshold must be at least 1')
+      .max(10, 'failureThreshold cannot exceed 10')
+      .default(1),
+    recoveryThreshold: z
+      .coerce
+      .number({ invalid_type_error: 'recoveryThreshold must be a number' })
+      .int()
+      .min(1, 'recoveryThreshold must be at least 1')
+      .max(10, 'recoveryThreshold cannot exceed 10')
+      .default(1),
   })
   .refine(
     (data) => data.expectedStatusMin <= data.expectedStatusMax,
@@ -134,6 +148,20 @@ export const updateMonitorSchema = z
       .int()
       .min(100, 'Status code must be between 100 and 599')
       .max(599, 'Status code must be between 100 and 599')
+      .optional(),
+    failureThreshold: z
+      .coerce
+      .number({ invalid_type_error: 'failureThreshold must be a number' })
+      .int()
+      .min(1, 'failureThreshold must be at least 1')
+      .max(10, 'failureThreshold cannot exceed 10')
+      .optional(),
+    recoveryThreshold: z
+      .coerce
+      .number({ invalid_type_error: 'recoveryThreshold must be a number' })
+      .int()
+      .min(1, 'recoveryThreshold must be at least 1')
+      .max(10, 'recoveryThreshold cannot exceed 10')
       .optional(),
     isActive: z.boolean().optional(),
   })

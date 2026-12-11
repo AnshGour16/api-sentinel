@@ -1,5 +1,6 @@
-import { NotFoundError, ValidationError } from '../../lib/errors';
-import { validateTargetUrl } from '../../utils/ssrf';
+import { AppError, NotFoundError, ValidationError } from '../../lib/errors';
+import { env } from '../../config/env';
+import * as ssrf from '../../utils/ssrf';
 import { MonitorsRepository, monitorsRepository } from './monitors.repository';
 import {
   CreateMonitorInput,
@@ -13,14 +14,23 @@ export class MonitorsService {
   constructor(private readonly repo: MonitorsRepository = monitorsRepository) {}
 
   async createMonitor(userId: string, input: CreateMonitorInput): Promise<MonitorResponse> {
-    const urlValidation = validateTargetUrl(input.targetUrl);
-    if (!urlValidation.isValid) {
+    const urlValidation = await ssrf.validateTargetUrlSecure(input.targetUrl);
+    if (!urlValidation.isValid || !urlValidation.normalizedUrl) {
       throw new ValidationError(urlValidation.error || 'Invalid target URL');
+    }
+
+    const monitorCount = await this.repo.countByUserId(userId);
+    if (monitorCount >= env.MAX_MONITORS_PER_USER) {
+      throw new AppError(
+        `Monitor quota exceeded. Maximum allowed monitors per account is ${env.MAX_MONITORS_PER_USER}`,
+        429,
+        'MONITOR_QUOTA_EXCEEDED'
+      );
     }
 
     const row = await this.repo.create(userId, {
       ...input,
-      targetUrl: urlValidation.normalizedUrl || input.targetUrl,
+      targetUrl: urlValidation.normalizedUrl,
     });
 
     return toMonitorResponse(row);
@@ -57,11 +67,27 @@ export class MonitorsService {
     input: UpdateMonitorInput
   ): Promise<MonitorResponse> {
     if (input.targetUrl) {
-      const urlValidation = validateTargetUrl(input.targetUrl);
-      if (!urlValidation.isValid) {
+      const urlValidation = await ssrf.validateTargetUrlSecure(input.targetUrl);
+      if (!urlValidation.isValid || !urlValidation.normalizedUrl) {
         throw new ValidationError(urlValidation.error || 'Invalid target URL');
       }
-      input.targetUrl = urlValidation.normalizedUrl || input.targetUrl;
+      input.targetUrl = urlValidation.normalizedUrl;
+    }
+
+    // Validate a partial status-range update against the persisted counterpart.
+    if (input.expectedStatusMin !== undefined || input.expectedStatusMax !== undefined) {
+      const existing = await this.repo.findByIdAndUserId(id, userId);
+      if (!existing) {
+        throw new NotFoundError(`Monitor with ID "${id}" was not found`);
+      }
+
+      const effectiveMin = input.expectedStatusMin ?? existing.expected_status_min;
+      const effectiveMax = input.expectedStatusMax ?? existing.expected_status_max;
+      if (effectiveMin > effectiveMax) {
+        throw new ValidationError(
+          'expectedStatusMin cannot be greater than expectedStatusMax'
+        );
+      }
     }
 
     const row = await this.repo.update(id, userId, input);

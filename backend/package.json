@@ -9,7 +9,8 @@
     "dev": "tsx watch src/server.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "migrate": "tsx src/migrations/runner.ts"
+    "migrate": "tsx src/migrations/runner.ts",
+    "migrate:prod": "node dist/migrations/runner.js"
   },
   "dependencies": {
     "bullmq": "^6.4.0",
@@ -23,6 +24,7 @@
     "pino": "^9.6.0",
     "pino-http": "^10.4.0",
     "socket.io": "^4.8.4",
+    "undici": "^7.30.5",
     "uuid": "^11.0.5",
     "zod": "^3.24.1"
   },

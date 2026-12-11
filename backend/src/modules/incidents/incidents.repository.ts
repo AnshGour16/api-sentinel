@@ -63,7 +63,7 @@ export class IncidentsRepository {
       SET failure_count = failure_count + 1,
           last_failure_at = $1,
           updated_at = NOW()
-      WHERE id = $2
+      WHERE id = $2 AND status != 'resolved'
       RETURNING *
     `;
     const result = await this.executeQuery<IncidentRecord>(text, [failureAt, incidentId], client);
@@ -80,7 +80,7 @@ export class IncidentsRepository {
       SET status = 'resolved',
           resolved_at = $1,
           updated_at = NOW()
-      WHERE id = $2
+      WHERE id = $2 AND status != 'resolved'
       RETURNING *
     `;
     const result = await this.executeQuery<IncidentRecord>(text, [resolvedAt, incidentId], client);
