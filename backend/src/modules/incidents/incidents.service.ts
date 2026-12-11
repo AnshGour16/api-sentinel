@@ -9,21 +9,42 @@ import {
   toIncidentResponse,
 } from './incidents.types';
 
+export interface IncidentProcessingContext {
+  client?: PoolClient;
+  failureThreshold?: number;
+  recoveryThreshold?: number;
+  consecutiveFailures?: number;
+  consecutiveSuccesses?: number;
+}
+
 export class IncidentsService {
   constructor(private readonly repo: IncidentsRepository = incidentsRepository) {}
 
+  /**
+   * Evaluates an outcome against the monitor's configured failure/recovery
+   * policy. Callers that persist checks should pass the transaction client and
+   * the monitor's freshly incremented counters so incident transitions commit
+   * atomically with the check record.
+   */
   async processCheckOutcome(
     monitorId: string,
     outcome: CheckOutcome,
     checkedAt: Date = new Date(),
-    client?: PoolClient
+    context: IncidentProcessingContext = {}
   ): Promise<IncidentTransitionResult> {
+    const {
+      client,
+      failureThreshold = 1,
+      recoveryThreshold = 1,
+      consecutiveFailures = outcome === 'success' ? 0 : 1,
+      consecutiveSuccesses = outcome === 'success' ? 1 : 0,
+    } = context;
+
     const isHealthy = outcome === 'success';
+    const activeIncident = await this.repo.findActiveByMonitorId(monitorId, client);
 
     if (isHealthy) {
-      // Monitor is healthy. Check if an active incident needs resolution.
-      const activeIncident = await this.repo.findActiveByMonitorId(monitorId, client);
-      if (activeIncident) {
+      if (activeIncident && consecutiveSuccesses >= recoveryThreshold) {
         const resolved = await this.repo.resolveIncident(activeIncident.id, checkedAt, client);
         return {
           incident: resolved,
@@ -37,11 +58,7 @@ export class IncidentsService {
       };
     }
 
-    // Monitor is unhealthy (failure outcome).
-    const activeIncident = await this.repo.findActiveByMonitorId(monitorId, client);
-
     if (activeIncident) {
-      // Existing incident is already open, increment failure count
       const updated = await this.repo.incrementFailure(activeIncident.id, checkedAt, client);
       return {
         incident: updated,
@@ -49,11 +66,17 @@ export class IncidentsService {
       };
     }
 
-    // No existing unresolved incident, open a new incident
-    const opened = await this.repo.createIncident(monitorId, checkedAt, client);
+    if (consecutiveFailures >= failureThreshold) {
+      const opened = await this.repo.createIncident(monitorId, checkedAt, client);
+      return {
+        incident: opened,
+        transitionType: 'opened',
+      };
+    }
+
     return {
-      incident: opened,
-      transitionType: 'opened',
+      incident: null,
+      transitionType: 'none',
     };
   }
 
@@ -63,7 +86,6 @@ export class IncidentsService {
     limit = 50,
     offset = 0
   ): Promise<{ incidents: IncidentResponse[]; total: number }> {
-    // Enforce ownership: monitor must exist and belong to the user
     const monitor = await monitorsRepository.findByIdAndUserId(monitorId, userId);
     if (!monitor) {
       throw new NotFoundError(`Monitor with ID "${monitorId}" was not found`);

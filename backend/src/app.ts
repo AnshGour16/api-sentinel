@@ -3,20 +3,32 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { env } from './config/env';
 import { logger } from './lib/logger';
+import { redactUrl } from './utils/redact';
 import { requestIdMiddleware } from './middleware/request-id';
 import { errorHandlerMiddleware } from './middleware/error-handler';
 import { notFoundMiddleware } from './middleware/not-found';
+import { rateLimit } from './middleware/rate-limit';
 import { healthRouter } from './modules/health/health.routes';
 import { authRouter } from './modules/auth/auth.routes';
 import { monitorsRouter } from './modules/monitors/monitors.routes';
+import { replaysRouter } from './modules/replays/replays.routes';
+import { systemRouter } from './modules/system/system.routes';
 
 export function createApp(): Express {
   const app = express();
 
-  // Security headers
-  app.use(helmet());
+  app.set('trust proxy', env.TRUST_PROXY);
+  app.disable('x-powered-by');
 
-  // CORS configuration
+  // Security headers
+  app.use(
+    helmet({
+      contentSecurityPolicy: false, // API responses; the SPA serves its own CSP.
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    })
+  );
+
+  // Explicit CORS allowlist. Credentials are not used by this Bearer-token API.
   app.use(
     cors({
       origin: env.FRONTEND_ORIGIN,
@@ -29,11 +41,11 @@ export function createApp(): Express {
   // Request correlation IDs
   app.use(requestIdMiddleware);
 
-  // Body parsing with safe size limit
-  app.use(express.json({ limit: '1mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+  // Body parsing with safe size limits
+  app.use(express.json({ limit: '256kb' }));
+  app.use(express.urlencoded({ extended: true, limit: '256kb' }));
 
-  // Structured HTTP request logging (excluding full payloads to prevent leaking sensitive data)
+  // Structured HTTP request logging (redacted, no payloads)
   app.use((req, res, next) => {
     const start = process.hrtime.bigint();
 
@@ -43,7 +55,7 @@ export function createApp(): Express {
         {
           requestId: req.id,
           method: req.method,
-          url: req.originalUrl,
+          url: redactUrl(req.originalUrl),
           statusCode: res.statusCode,
           durationMs,
         },
@@ -54,13 +66,25 @@ export function createApp(): Express {
     next();
   });
 
-  // Health routes mounted at /health and /api/v1/health
+  // Health endpoints are deliberately not rate-limited.
   app.use('/health', healthRouter);
   app.use('/api/v1/health', healthRouter);
 
-  // Auth and Monitor API routes
+  // Broad API protection. Per-user limits are applied inside authenticated
+  // routers where an identity is available.
+  const apiLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 600,
+    keyPrefix: 'rl:api:',
+    message: 'API rate limit exceeded. Please retry later.',
+    skip: (req) => req.originalUrl.startsWith('/api/v1/health'),
+  });
+  app.use('/api/v1', apiLimiter);
+
   app.use('/api/v1/auth', authRouter);
   app.use('/api/v1/monitors', monitorsRouter);
+  app.use('/api/v1/replays', replaysRouter);
+  app.use('/api/v1/system', systemRouter);
 
   // 404 handler
   app.use(notFoundMiddleware);

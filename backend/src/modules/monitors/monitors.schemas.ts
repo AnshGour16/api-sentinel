@@ -5,30 +5,29 @@ import { validateTargetUrl } from '../../utils/ssrf';
 export const createMonitorSchema = z
   .object({
     name: z
-      .string({ required_error: 'Monitor name is required' })
+      .string({ error: 'Monitor name is required' })
       .trim()
       .min(1, 'Monitor name cannot be empty')
       .max(100, 'Monitor name cannot exceed 100 characters'),
     targetUrl: z
-      .string({ required_error: 'Target URL is required' })
+      .string({ error: 'Target URL is required' })
       .trim()
       .url('Target URL must be a valid URL')
-      .refine(
-        (url) => {
-          const check = validateTargetUrl(url);
-          return check.isValid;
-        },
-        (url) => {
-          const check = validateTargetUrl(url);
-          return { message: check.error || 'Invalid or prohibited target URL' };
+      .superRefine((url, ctx) => {
+        const check = validateTargetUrl(url);
+        if (!check.isValid) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: check.error || 'Invalid or prohibited target URL',
+          });
         }
-      ),
+      }),
     method: z.enum(['GET', 'HEAD'], {
-      errorMap: () => ({ message: 'Method must be either GET or HEAD' }),
+      error: 'Method must be either GET or HEAD',
     }).default('GET'),
     intervalSeconds: z
       .coerce
-      .number({ invalid_type_error: 'intervalSeconds must be an integer' })
+      .number({ error: 'intervalSeconds must be an integer' })
       .int('intervalSeconds must be an integer')
       .min(
         env.MONITOR_MIN_INTERVAL_SECONDS,
@@ -41,7 +40,7 @@ export const createMonitorSchema = z
       .default(env.MONITOR_DEFAULT_INTERVAL_SECONDS),
     timeoutMs: z
       .coerce
-      .number({ invalid_type_error: 'timeoutMs must be an integer' })
+      .number({ error: 'timeoutMs must be an integer' })
       .int('timeoutMs must be an integer')
       .min(100, 'Timeout must be at least 100ms')
       .max(
@@ -51,18 +50,32 @@ export const createMonitorSchema = z
       .default(env.MONITOR_DEFAULT_TIMEOUT_MS),
     expectedStatusMin: z
       .coerce
-      .number({ invalid_type_error: 'expectedStatusMin must be a number' })
+      .number({ error: 'expectedStatusMin must be a number' })
       .int()
       .min(100, 'Status code must be between 100 and 599')
       .max(599, 'Status code must be between 100 and 599')
       .default(200),
     expectedStatusMax: z
       .coerce
-      .number({ invalid_type_error: 'expectedStatusMax must be a number' })
+      .number({ error: 'expectedStatusMax must be a number' })
       .int()
       .min(100, 'Status code must be between 100 and 599')
       .max(599, 'Status code must be between 100 and 599')
       .default(299),
+    failureThreshold: z
+      .coerce
+      .number({ error: 'failureThreshold must be a number' })
+      .int()
+      .min(1, 'failureThreshold must be at least 1')
+      .max(10, 'failureThreshold cannot exceed 10')
+      .default(1),
+    recoveryThreshold: z
+      .coerce
+      .number({ error: 'recoveryThreshold must be a number' })
+      .int()
+      .min(1, 'recoveryThreshold must be at least 1')
+      .max(10, 'recoveryThreshold cannot exceed 10')
+      .default(1),
   })
   .refine(
     (data) => data.expectedStatusMin <= data.expectedStatusMax,
@@ -84,19 +97,18 @@ export const updateMonitorSchema = z
       .string()
       .trim()
       .url('Target URL must be a valid URL')
-      .refine(
-        (url) => {
-          const check = validateTargetUrl(url);
-          return check.isValid;
-        },
-        (url) => {
-          const check = validateTargetUrl(url);
-          return { message: check.error || 'Invalid or prohibited target URL' };
+      .superRefine((url, ctx) => {
+        const check = validateTargetUrl(url);
+        if (!check.isValid) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: check.error || 'Invalid or prohibited target URL',
+          });
         }
-      )
+      })
       .optional(),
     method: z.enum(['GET', 'HEAD'], {
-      errorMap: () => ({ message: 'Method must be either GET or HEAD' }),
+      error: 'Method must be either GET or HEAD',
     }).optional(),
     intervalSeconds: z
       .coerce
@@ -134,6 +146,20 @@ export const updateMonitorSchema = z
       .int()
       .min(100, 'Status code must be between 100 and 599')
       .max(599, 'Status code must be between 100 and 599')
+      .optional(),
+    failureThreshold: z
+      .coerce
+      .number({ error: 'failureThreshold must be a number' })
+      .int()
+      .min(1, 'failureThreshold must be at least 1')
+      .max(10, 'failureThreshold cannot exceed 10')
+      .optional(),
+    recoveryThreshold: z
+      .coerce
+      .number({ error: 'recoveryThreshold must be a number' })
+      .int()
+      .min(1, 'recoveryThreshold must be at least 1')
+      .max(10, 'recoveryThreshold cannot exceed 10')
       .optional(),
     isActive: z.boolean().optional(),
   })

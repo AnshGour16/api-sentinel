@@ -1,9 +1,15 @@
+import { PoolClient } from 'pg';
 import { query } from '../../lib/db';
 import { MonitorRow } from '../monitors/monitors.types';
 import { CheckRecord, SaveCheckInput } from './checks.types';
 
+export interface SaveCheckResult {
+  record: CheckRecord;
+  inserted: boolean;
+}
+
 export class ChecksRepository {
-  async saveCheck(input: SaveCheckInput): Promise<CheckRecord> {
+  async saveCheck(input: SaveCheckInput, client?: PoolClient): Promise<SaveCheckResult> {
     const text = `
       INSERT INTO monitor_checks (
         monitor_id,
@@ -31,24 +37,34 @@ export class ChecksRepository {
       input.completedAt || new Date(),
     ];
 
-    const result = await query<CheckRecord>(text, values);
+    const result = client
+      ? await client.query<CheckRecord>(text, values)
+      : await query<CheckRecord>(text, values);
 
-    // If a duplicate delivery occurred, fetch and return the already recorded check
-    if (result.rows.length === 0) {
-      const existing = await this.findByExecutionId(input.executionId);
-      if (existing) {
-        return existing;
-      }
+    if (result.rows.length > 0) {
+      return { record: result.rows[0], inserted: true };
     }
 
-    return result.rows[0];
+    // Duplicate delivery: return the original persisted result and ensure the
+    // caller does not increment incident counters or emit duplicate events.
+    const existing = await this.findByExecutionId(input.executionId, client);
+    if (!existing) {
+      throw new Error(
+        `Check insert conflict occurred but original execution "${input.executionId}" was not found`
+      );
+    }
+
+    return { record: existing, inserted: false };
   }
 
-  async findByExecutionId(executionId: string): Promise<CheckRecord | null> {
-    const result = await query<CheckRecord>(
-      'SELECT * FROM monitor_checks WHERE execution_id = $1',
-      [executionId]
-    );
+  async findByExecutionId(
+    executionId: string,
+    client?: PoolClient
+  ): Promise<CheckRecord | null> {
+    const text = 'SELECT * FROM monitor_checks WHERE execution_id = $1';
+    const result = client
+      ? await client.query<CheckRecord>(text, [executionId])
+      : await query<CheckRecord>(text, [executionId]);
     return result.rows[0] || null;
   }
 
@@ -64,11 +80,17 @@ export class ChecksRepository {
     return result.rows;
   }
 
-  async updateLastCheckedAt(monitorId: string, checkedAt: Date = new Date()): Promise<void> {
-    await query(
-      'UPDATE monitors SET last_checked_at = $1 WHERE id = $2',
-      [checkedAt, monitorId]
-    );
+  async updateLastCheckedAt(
+    monitorId: string,
+    checkedAt: Date = new Date(),
+    client?: PoolClient
+  ): Promise<void> {
+    const text = 'UPDATE monitors SET last_checked_at = $1 WHERE id = $2';
+    if (client) {
+      await client.query(text, [checkedAt, monitorId]);
+      return;
+    }
+    await query(text, [checkedAt, monitorId]);
   }
 
   async findRecentChecks(monitorId: string, limit = 50): Promise<CheckRecord[]> {

@@ -13,7 +13,13 @@
     "dev:backend": "npm --workspace=@api-sentinel/backend run dev",
     "dev:frontend": "npm --workspace=@api-sentinel/frontend run dev",
     "build:frontend": "npm --workspace=@api-sentinel/frontend run build",
-    "migrate:backend": "npm --workspace=@api-sentinel/backend run migrate"
+    "migrate:backend": "npm --workspace=@api-sentinel/backend run migrate",
+    "mock:flaky": "node scripts/mock-flaky-api.mjs",
+    "demo:traffic": "node scripts/demo.mjs"
+  },
+  "engines": {
+    "node": ">=20.18.1",
+    "npm": ">=10"
   },
   "keywords": [
     "api-monitoring",

@@ -4,6 +4,8 @@ import { app } from '../src/app';
 import { authService } from '../src/modules/auth/auth.service';
 import { monitorsRepository } from '../src/modules/monitors/monitors.repository';
 import { MonitorRow } from '../src/modules/monitors/monitors.types';
+import * as ssrf from '../src/utils/ssrf';
+import { env } from '../src/config/env';
 
 describe('Monitors Module & Ownership API', () => {
   const user1 = {
@@ -58,6 +60,12 @@ describe('Monitors Module & Ownership API', () => {
 
   describe('POST /api/v1/monitors (Create Monitor)', () => {
     it('creates a monitor successfully and enforces user ownership from token', async () => {
+      vi.spyOn(ssrf, 'validateTargetUrlSecure').mockResolvedValue({
+        isValid: true,
+        normalizedUrl: 'https://api.github.com/zen',
+        resolvedAddresses: [{ address: '140.82.112.3', family: 4 }],
+      });
+      vi.spyOn(monitorsRepository, 'countByUserId').mockResolvedValue(0);
       const createSpy = vi.spyOn(monitorsRepository, 'create').mockResolvedValue(mockMonitorRowUser1);
 
       const response = await request(app)
@@ -131,6 +139,49 @@ describe('Monitors Module & Ownership API', () => {
       expect(response.status).toBe(400);
       expect(response.body.error.code).toBe('VALIDATION_ERROR');
       expect(JSON.stringify(response.body)).toContain('expectedStatusMin cannot be greater');
+    });
+
+    it('rejects hostnames that resolve to private addresses (DNS-aware SSRF check)', async () => {
+      vi.spyOn(ssrf, 'validateTargetUrlSecure').mockResolvedValue({
+        isValid: false,
+        error: 'Target host "internal.example.com" resolves to a private, loopback, or reserved address',
+      });
+      const createSpy = vi.spyOn(monitorsRepository, 'create');
+
+      const response = await request(app)
+        .post('/api/v1/monitors')
+        .set('Authorization', `Bearer ${tokenUser1}`)
+        .send({
+          name: 'Rebinding Target',
+          targetUrl: 'https://internal.example.com/health',
+        });
+
+      expect(response.status).toBe(400);
+      expect(response.body.error.code).toBe('VALIDATION_ERROR');
+      expect(response.body.error.message).toContain('resolves to a private');
+      expect(createSpy).not.toHaveBeenCalled();
+    });
+
+    it('enforces the per-account monitor quota', async () => {
+      vi.spyOn(ssrf, 'validateTargetUrlSecure').mockResolvedValue({
+        isValid: true,
+        normalizedUrl: 'https://api.github.com/zen',
+        resolvedAddresses: [{ address: '140.82.112.3', family: 4 }],
+      });
+      vi.spyOn(monitorsRepository, 'countByUserId').mockResolvedValue(env.MAX_MONITORS_PER_USER);
+      const createSpy = vi.spyOn(monitorsRepository, 'create');
+
+      const response = await request(app)
+        .post('/api/v1/monitors')
+        .set('Authorization', `Bearer ${tokenUser1}`)
+        .send({
+          name: 'Over Quota',
+          targetUrl: 'https://api.github.com/zen',
+        });
+
+      expect(response.status).toBe(429);
+      expect(response.body.error.code).toBe('MONITOR_QUOTA_EXCEEDED');
+      expect(createSpy).not.toHaveBeenCalled();
     });
   });
 

@@ -1,10 +1,15 @@
+import { Agent } from 'undici';
 import { env } from '../../config/env';
+import { withTransaction } from '../../lib/db';
 import { logger } from '../../lib/logger';
-import { validateTargetUrl } from '../../utils/ssrf';
+import * as ssrf from '../../utils/ssrf';
+import { redactUrl } from '../../utils/redact';
 import { monitorsRepository } from '../monitors/monitors.repository';
+import { MonitorRow } from '../monitors/monitors.types';
 import { checksRepository, ChecksRepository } from './checks.repository';
 import { CheckRecord, MonitorCheckJob, SaveCheckInput } from './checks.types';
 import { incidentsService } from '../incidents/incidents.service';
+import { IncidentTransitionResult } from '../incidents/incidents.types';
 import {
   emitCheckCompleted,
   emitIncidentOpened,
@@ -19,27 +24,37 @@ export class ChecksService {
   async executeCheck(job: MonitorCheckJob): Promise<CheckRecord | null> {
     const checkedAt = new Date(job.scheduledAt || Date.now());
 
-    // 1. Fetch the latest monitor configuration directly from PostgreSQL before execution
     const monitor = await monitorsRepository.findById(job.monitorId);
     if (!monitor) {
-      logger.warn({ monitorId: job.monitorId, executionId: job.executionId }, 'Monitor no longer exists, skipping check');
+      logger.warn(
+        { monitorId: job.monitorId, executionId: job.executionId },
+        'Monitor no longer exists, skipping check'
+      );
       return null;
     }
 
     if (!monitor.is_active) {
-      logger.info({ monitorId: job.monitorId, executionId: job.executionId }, 'Monitor is paused, skipping check');
+      logger.info(
+        { monitorId: job.monitorId, executionId: job.executionId },
+        'Monitor is paused, skipping check'
+      );
       return null;
     }
 
-    // 2. Outbound SSRF & Target Security Validation
-    const urlValidation = validateTargetUrl(monitor.target_url);
-    if (!urlValidation.isValid) {
+    // Resolve and validate DNS immediately before the outbound request. The
+    // resolved addresses are pinned into the connection to prevent rebinding.
+    const urlValidation = await ssrf.validateTargetUrlSecure(monitor.target_url);
+    if (!urlValidation.isValid || !urlValidation.normalizedUrl) {
       logger.warn(
-        { monitorId: monitor.id, url: monitor.target_url, error: urlValidation.error },
+        {
+          monitorId: monitor.id,
+          targetUrl: redactUrl(monitor.target_url),
+          error: urlValidation.error,
+        },
         'Target URL failed SSRF validation during check execution'
       );
 
-      const checkData: SaveCheckInput = {
+      return this.persistAndProcess(monitor, {
         monitorId: monitor.id,
         executionId: job.executionId,
         statusCode: null,
@@ -48,40 +63,54 @@ export class ChecksService {
         errorCode: 'SSRF_PROHIBITED',
         checkedAt,
         completedAt: new Date(),
-      };
-
-      const saved = await this.repo.saveCheck(checkData);
-      await this.repo.updateLastCheckedAt(monitor.id, checkedAt);
-
-      // Process incident & emit events for SSRF error
-      const incidentResult = await incidentsService.processCheckOutcome(monitor.id, 'invalid_response', checkedAt);
-      this.dispatchRealtimeEvents(monitor.user_id, monitor.id, saved, incidentResult, checkedAt);
-
-      return saved;
+      });
     }
 
-    const targetUrl = urlValidation.normalizedUrl || monitor.target_url;
+    const targetUrl = urlValidation.normalizedUrl;
     const timeoutMs = Math.min(monitor.timeout_ms || 5000, env.MONITOR_MAX_TIMEOUT_MS);
     const controller = new AbortController();
     const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
+
+    const pinnedLookup =
+      urlValidation.resolvedAddresses && urlValidation.resolvedAddresses.length > 0
+        ? ssrf.createPinnedLookup(urlValidation.resolvedAddresses)
+        : undefined;
+
+    const agent = pinnedLookup
+      ? new Agent({
+          connect: {
+            lookup: pinnedLookup,
+          },
+        })
+      : undefined;
 
     const startHrTime = process.hrtime.bigint();
     let checkData: SaveCheckInput;
 
     try {
-      const response = await fetch(targetUrl, {
+      const requestInit = {
         method: monitor.method || 'GET',
         signal: controller.signal,
-        redirect: 'manual', // Disable automatic redirect following to prevent redirect-based SSRF
+        redirect: 'manual' as const,
         headers: {
           'User-Agent': 'APISentinel-Monitor/1.0',
           Accept: '*/*',
         },
-      });
+        ...(agent ? { dispatcher: agent } : {}),
+      } as RequestInit;
+
+      const response = await fetch(targetUrl, requestInit);
 
       const elapsedNs = process.hrtime.bigint() - startHrTime;
       const latencyMs = Math.round(Number(elapsedNs) / 1_000_000);
       const completedAt = new Date();
+
+      // Never retain response bodies; cancel the stream after capturing status.
+      try {
+        await response.body?.cancel();
+      } catch {
+        // Best effort; the connection is discarded below.
+      }
 
       const isStatusExpected =
         response.status >= monitor.expected_status_min &&
@@ -106,7 +135,8 @@ export class ChecksService {
       const isTimeout =
         error.name === 'AbortError' ||
         error.message?.toLowerCase().includes('timeout') ||
-        error.code === 'ETIMEDOUT';
+        error.code === 'ETIMEDOUT' ||
+        error.code === 'UND_ERR_CONNECT_TIMEOUT';
 
       checkData = {
         monitorId: monitor.id,
@@ -120,23 +150,16 @@ export class ChecksService {
       };
     } finally {
       clearTimeout(timeoutHandle);
+      if (agent) {
+        try {
+          await agent.close();
+        } catch {
+          // Ignore connection cleanup errors.
+        }
+      }
     }
 
-    // 3. Persist check outcome idempotently
-    const savedRecord = await this.repo.saveCheck(checkData);
-
-    // 4. Update monitor's last checked timestamp
-    await this.repo.updateLastCheckedAt(monitor.id, checkedAt);
-
-    // 5. Process incident transitions transactionally
-    const incidentResult = await incidentsService.processCheckOutcome(
-      monitor.id,
-      savedRecord.outcome,
-      checkedAt
-    );
-
-    // 6. Emit real-time events to the monitor owner's room
-    this.dispatchRealtimeEvents(monitor.user_id, monitor.id, savedRecord, incidentResult, checkedAt);
+    const savedRecord = await this.persistAndProcess(monitor, checkData);
 
     logger.info(
       {
@@ -145,7 +168,6 @@ export class ChecksService {
         outcome: savedRecord.outcome,
         statusCode: savedRecord.status_code,
         latencyMs: savedRecord.latency_ms,
-        incidentTransition: incidentResult.transitionType,
       },
       'Monitor health check executed and recorded'
     );
@@ -153,14 +175,85 @@ export class ChecksService {
     return savedRecord;
   }
 
+  /**
+   * Persists the check, updates consecutive counters, and evaluates the
+   * incident policy in one transaction. Events are emitted only after commit.
+   */
+  private async persistAndProcess(
+    monitor: MonitorRow,
+    checkData: SaveCheckInput
+  ): Promise<CheckRecord> {
+    const checkedAt = checkData.checkedAt || new Date();
+    const counterOutcome = checkData.outcome === 'success' ? 'success' : 'failure';
+
+    const result = await withTransaction(async (client) => {
+      const saveResult = await this.repo.saveCheck(checkData, client);
+
+      if (!saveResult.inserted) {
+        // At-least-once delivery: the original execution already persisted and
+        // processed this check. Do not double-count failures or re-emit events.
+        return {
+          record: saveResult.record,
+          incidentResult: {
+            incident: null,
+            transitionType: 'none',
+          } as IncidentTransitionResult,
+          isNew: false,
+        };
+      }
+
+      const updatedMonitor = await monitorsRepository.recordCheckOutcome(
+        monitor.id,
+        counterOutcome,
+        checkedAt,
+        client
+      );
+
+      const incidentResult = await incidentsService.processCheckOutcome(
+        monitor.id,
+        checkData.outcome,
+        checkedAt,
+        {
+          client,
+          failureThreshold: updatedMonitor?.failure_threshold ?? monitor.failure_threshold ?? 1,
+          recoveryThreshold:
+            updatedMonitor?.recovery_threshold ?? monitor.recovery_threshold ?? 1,
+          consecutiveFailures:
+            updatedMonitor?.consecutive_failures ??
+            (counterOutcome === 'failure' ? 1 : 0),
+          consecutiveSuccesses:
+            updatedMonitor?.consecutive_successes ??
+            (counterOutcome === 'success' ? 1 : 0),
+        }
+      );
+
+      return {
+        record: saveResult.record,
+        incidentResult,
+        isNew: true,
+      };
+    });
+
+    if (result.isNew) {
+      this.dispatchRealtimeEvents(
+        monitor.user_id,
+        monitor.id,
+        result.record,
+        result.incidentResult,
+        checkedAt
+      );
+    }
+
+    return result.record;
+  }
+
   private dispatchRealtimeEvents(
     userId: string,
     monitorId: string,
     check: CheckRecord,
-    incidentResult: { incident: any; transitionType: string },
+    incidentResult: IncidentTransitionResult,
     checkedAt: Date
   ): void {
-    // 1. Emit check completed
     emitCheckCompleted(userId, {
       monitorId,
       checkId: check.id,
@@ -173,7 +266,6 @@ export class ChecksService {
 
     const { incident, transitionType } = incidentResult;
 
-    // 2. Emit incident transitions and status changes
     if (transitionType === 'opened' && incident) {
       emitIncidentOpened(userId, {
         incidentId: incident.id,

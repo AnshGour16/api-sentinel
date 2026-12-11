@@ -1,3 +1,4 @@
+import { PoolClient } from 'pg';
 import { query } from '../../lib/db';
 import {
   CreateMonitorInput,
@@ -18,9 +19,11 @@ export class MonitorsRepository {
         timeout_ms,
         expected_status_min,
         expected_status_max,
+        failure_threshold,
+        recovery_threshold,
         is_active
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
       RETURNING *
     `;
 
@@ -33,6 +36,8 @@ export class MonitorsRepository {
       input.timeoutMs ?? 5000,
       input.expectedStatusMin ?? 200,
       input.expectedStatusMax ?? 299,
+      input.failureThreshold ?? 1,
+      input.recoveryThreshold ?? 1,
       input.isActive ?? true,
     ];
 
@@ -54,14 +59,12 @@ export class MonitorsRepository {
 
     const whereClause = conditions.join(' AND ');
 
-    // Get total count
     const countResult = await query<{ count: string }>(
       `SELECT COUNT(*)::text as count FROM monitors WHERE ${whereClause}`,
       values
     );
     const total = parseInt(countResult.rows[0]?.count || '0', 10);
 
-    // Get paginated rows
     const limit = filter.limit ?? 50;
     const offset = filter.offset ?? 0;
 
@@ -100,6 +103,14 @@ export class MonitorsRepository {
     return result.rows[0] || null;
   }
 
+  async countByUserId(userId: string): Promise<number> {
+    const result = await query<{ count: string }>(
+      'SELECT COUNT(*)::text as count FROM monitors WHERE user_id = $1',
+      [userId]
+    );
+    return parseInt(result.rows[0]?.count || '0', 10);
+  }
+
   async update(
     id: string,
     userId: string,
@@ -135,6 +146,14 @@ export class MonitorsRepository {
     if (input.expectedStatusMax !== undefined) {
       values.push(input.expectedStatusMax);
       updates.push(`expected_status_max = $${values.length}`);
+    }
+    if (input.failureThreshold !== undefined) {
+      values.push(input.failureThreshold);
+      updates.push(`failure_threshold = $${values.length}`);
+    }
+    if (input.recoveryThreshold !== undefined) {
+      values.push(input.recoveryThreshold);
+      updates.push(`recovery_threshold = $${values.length}`);
     }
     if (input.isActive !== undefined) {
       values.push(input.isActive);
@@ -178,6 +197,33 @@ export class MonitorsRepository {
        RETURNING *`,
       [isActive, id, userId]
     );
+    return result.rows[0] || null;
+  }
+
+  /**
+   * Records a check outcome against the monitor's consecutive counters and
+   * advances last_checked_at inside the caller's transaction.
+   */
+  async recordCheckOutcome(
+    monitorId: string,
+    outcome: 'success' | 'failure',
+    checkedAt: Date,
+    client?: PoolClient
+  ): Promise<MonitorRow | null> {
+    const text = `
+      UPDATE monitors
+      SET
+        last_checked_at = $1,
+        consecutive_failures = CASE WHEN $2 = 'failure' THEN consecutive_failures + 1 ELSE 0 END,
+        consecutive_successes = CASE WHEN $2 = 'success' THEN consecutive_successes + 1 ELSE 0 END,
+        updated_at = NOW()
+      WHERE id = $3
+      RETURNING *
+    `;
+
+    const result = client
+      ? await client.query<MonitorRow>(text, [checkedAt, outcome, monitorId])
+      : await query<MonitorRow>(text, [checkedAt, outcome, monitorId]);
     return result.rows[0] || null;
   }
 }

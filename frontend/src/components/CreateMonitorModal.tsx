@@ -20,6 +20,8 @@ export const CreateMonitorModal: React.FC<CreateMonitorModalProps> = ({
   const [timeoutMs, setTimeoutMs] = useState(5000);
   const [expectedStatusMin, setExpectedStatusMin] = useState(200);
   const [expectedStatusMax, setExpectedStatusMax] = useState(299);
+  const [failureThreshold, setFailureThreshold] = useState(2);
+  const [recoveryThreshold, setRecoveryThreshold] = useState(2);
 
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -42,6 +44,14 @@ export const CreateMonitorModal: React.FC<CreateMonitorModalProps> = ({
       setError('Expected minimum status code cannot exceed maximum status code');
       return;
     }
+    if (failureThreshold < 1 || failureThreshold > 10) {
+      setError('Failure threshold must be between 1 and 10 consecutive failed checks');
+      return;
+    }
+    if (recoveryThreshold < 1 || recoveryThreshold > 10) {
+      setError('Recovery threshold must be between 1 and 10 consecutive successful checks');
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -53,6 +63,8 @@ export const CreateMonitorModal: React.FC<CreateMonitorModalProps> = ({
         timeoutMs,
         expectedStatusMin,
         expectedStatusMax,
+        failureThreshold,
+        recoveryThreshold,
       });
       onClose();
     } catch (err: unknown) {
@@ -187,6 +199,40 @@ export const CreateMonitorModal: React.FC<CreateMonitorModalProps> = ({
                   required
                 />
               </div>
+            </div>
+          </div>
+
+          <div className="form-row">
+            <div className="form-group">
+              <label className="form-label">Failures Before Incident</label>
+              <input
+                type="number"
+                className="form-input"
+                min={1}
+                max={10}
+                value={failureThreshold}
+                onChange={(e) => setFailureThreshold(Number(e.target.value))}
+                required
+              />
+              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px', display: 'block' }}>
+                Consecutive failed checks required to open an incident.
+              </span>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Successes Before Recovery</label>
+              <input
+                type="number"
+                className="form-input"
+                min={1}
+                max={10}
+                value={recoveryThreshold}
+                onChange={(e) => setRecoveryThreshold(Number(e.target.value))}
+                required
+              />
+              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px', display: 'block' }}>
+                Consecutive successful checks required to resolve an incident.
+              </span>
             </div>
           </div>
 

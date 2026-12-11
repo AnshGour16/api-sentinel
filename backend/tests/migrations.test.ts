@@ -6,10 +6,15 @@ import { pool } from '../src/lib/db';
 
 describe('Database Migration Suite', () => {
   const migrationsDir = path.resolve(__dirname, '../migrations');
+  const migrationFiles = fs
+    .readdirSync(migrationsDir)
+    .filter((file) => file.endsWith('.sql'))
+    .sort();
 
-  it('should have 001_initial_schema.sql in the migrations directory', () => {
-    const migrationFile = path.join(migrationsDir, '001_initial_schema.sql');
-    expect(fs.existsSync(migrationFile)).toBe(true);
+  it('should have the expected ordered migration files', () => {
+    expect(migrationFiles).toContain('001_initial_schema.sql');
+    expect(migrationFiles).toContain('002_add_check_execution_id.sql');
+    expect(migrationFiles).toContain('003_production_hardening.sql');
   });
 
   it('001_initial_schema.sql should define all required tables and indexes', () => {
@@ -37,6 +42,24 @@ describe('Database Migration Suite', () => {
     expect(content).toContain("WHERE status != 'resolved'");
   });
 
+  it('003_production_hardening.sql should add auth, policy, and replay audit columns', () => {
+    const migrationFile = path.join(migrationsDir, '003_production_hardening.sql');
+    const content = fs.readFileSync(migrationFile, 'utf-8');
+
+    expect(content).toContain('password_hash');
+    expect(content).toContain('consecutive_failures');
+    expect(content).toContain('consecutive_successes');
+    expect(content).toContain('failure_threshold');
+    expect(content).toContain('recovery_threshold');
+    expect(content).toContain('execution_id');
+    expect(content).toContain('target_url_redacted');
+    expect(content).toContain('confirmed_environment');
+    expect(content).toContain('monitors_method_check');
+    expect(content).toContain('monitor_checks_outcome_check');
+    expect(content).toContain('replay_jobs_method_check');
+    expect(content).toContain("CHECK (http_method IN ('GET', 'HEAD'))");
+  });
+
   it('runMigrations should apply pending migrations inside a transaction', async () => {
     const queryCalls: string[] = [];
 
@@ -55,8 +78,7 @@ describe('Database Migration Suite', () => {
 
     const result = await runMigrations(migrationsDir);
 
-    expect(result.applied).toContain('001_initial_schema.sql');
-    expect(result.applied).toContain('002_add_check_execution_id.sql');
+    expect(result.applied).toEqual(migrationFiles);
     expect(mockClient.query).toHaveBeenCalledWith('BEGIN');
     expect(mockClient.query).toHaveBeenCalledWith('COMMIT');
     expect(mockClient.release).toHaveBeenCalled();
@@ -66,7 +88,7 @@ describe('Database Migration Suite', () => {
     const mockClient = {
       query: vi.fn(async (sql: string) => {
         if (sql.includes('SELECT name FROM schema_migrations')) {
-          return { rows: [{ name: '001_initial_schema.sql' }, { name: '002_add_check_execution_id.sql' }] };
+          return { rows: migrationFiles.map((name) => ({ name })) };
         }
         return { rows: [] };
       }),
@@ -77,9 +99,8 @@ describe('Database Migration Suite', () => {
 
     const result = await runMigrations(migrationsDir);
 
-    expect(result.applied.length).toBe(0);
-    expect(result.alreadyApplied).toContain('001_initial_schema.sql');
-    expect(result.alreadyApplied).toContain('002_add_check_execution_id.sql');
+    expect(result.applied).toEqual([]);
+    expect(result.alreadyApplied).toEqual(migrationFiles);
     expect(mockClient.release).toHaveBeenCalled();
   });
 });

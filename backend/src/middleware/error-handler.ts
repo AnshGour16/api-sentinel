@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { AppError } from '../lib/errors';
 import { logger } from '../lib/logger';
+import { redactUrl } from '../utils/redact';
 
 export function errorHandlerMiddleware(
   err: Error,
@@ -15,7 +16,7 @@ export function errorHandlerMiddleware(
     logger.warn(
       {
         requestId,
-        path: req.originalUrl,
+        path: redactUrl(req.originalUrl),
         method: req.method,
         statusCode: err.statusCode,
         code: err.code,
@@ -38,7 +39,7 @@ export function errorHandlerMiddleware(
   logger.error(
     {
       requestId,
-      path: req.originalUrl,
+      path: redactUrl(req.originalUrl),
       method: req.method,
       err: {
         name: err.name,
